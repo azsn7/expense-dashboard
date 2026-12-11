@@ -1,0 +1,10 @@
+# Csak az index.html és a README.md kerül közzétételre.
+# Valódi adatok és helyi fájlok soha ne kerüljenek a repóba:
+*.csv
+*.xlsx
+*.pdf
+*.pptx
+*.txt
+.env*
+.DS_Store
+.vercel
