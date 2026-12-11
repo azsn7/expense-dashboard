@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kiadási dashboard</title>
+<style>
+  :root {
+    --bg: #F7F6F3;
+    --surface: #FFFFFF;
+    --ink: #1D2125;
+    --ink2: #565E66;
+    --ink3: #8A9198;
+    --line: #E6E3DD;
+    --grid: #EEEBE6;
+    --bar: #C3C7CC;
+    --accent: #B5532F;          /* egyetlen kiemelő szín: „rossz irány” */
+    --accent-soft: #F7EAE4;
+    --good: #3D7356;            /* csak a havi változásnál: kedvező irány */
+    --good-soft: #E6F0EA;
+    --total: #9AA1A8;           /* összesített vonal: háttér-kontextus */
+  }
+  * { box-sizing: border-box; }
+  html, body { background: var(--bg); }
+  body {
+    margin: 0; color: var(--ink);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 48px 32px 80px; }
+
+  header { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 32px; flex-wrap: wrap; margin-bottom: 40px; }
+  h1 { font-size: 24px; font-weight: 600; letter-spacing: -0.015em; margin: 0 0 4px; }
+  .sub { color: var(--ink2); margin: 0; }
+  .asof { margin: 10px 0 0; font-size: 13px; color: var(--ink3); }
+  .asof .stale { color: var(--ink2); }
+  /* Adatminőségi jelzések: semleges szürke, nem a kiemelő szín */
+  .caveat { font-size: 12.5px; color: var(--ink2); margin-top: 8px; line-height: 1.45; }
+  .caveat::before, .dq li::before {
+    content: "?"; display: inline-block; width: 14px; height: 14px; border: 1px solid var(--ink3); border-radius: 50%;
+    font-size: 9.5px; line-height: 12px; text-align: center; font-weight: 700; color: var(--ink2);
+  }
+  .caveat::before { margin-right: 6px; vertical-align: 1px; }
+  .dq { margin: -24px 0 56px; }
+  .dqhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px 16px; flex-wrap: wrap; }
+  .dq ul { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 40px; }
+  .dq li { position: relative; padding-left: 24px; font-size: 13.5px; color: var(--ink2); line-height: 1.5; }
+  .dq li::before { position: absolute; left: 0; top: 3px; }
+  .dq li b { color: var(--ink); font-weight: 600; }
+  .qmark { font-size: 12px; font-weight: 700; fill: var(--ink3); }
+  .bnote { font-size: 12px; font-weight: 400; color: var(--ink2); margin-top: 2px; white-space: normal; }
+  .chk { cursor: pointer; }
+  .tip .c { margin-top: 6px; padding-top: 6px; border-top: 1px solid #3A4046; color: #C9CDD2; font-size: 12px; }
+  @media (max-width: 760px) { .dq { margin-top: -16px; } .dq ul { grid-template-columns: 1fr; } }
+  .asof b { font-weight: 600; color: var(--ink2); }
+  .src { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--ink3); }
+  .src b { font-weight: 500; color: var(--ink2); }
+  .btn {
+    font: inherit; font-size: 13px; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer;
+  }
+  .btn:hover { border-color: var(--ink3); }
+  .link { font: inherit; font-size: 13px; color: var(--ink2); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+  .error { display: none; margin: -16px 0 32px; padding: 12px 16px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 14px; }
+
+  .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 56px; }
+  .kpi { background: var(--surface); border-radius: 12px; padding: 22px 24px 20px; }
+  .kpi .label { font-size: 13px; color: var(--ink2); margin-bottom: 10px; }
+  .kpi .value { font-size: 34px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.1; }
+  .kpi .value.name { font-size: 28px; }
+  .kpi .value .delta { font-size: 20px; font-weight: 600; margin-left: 8px; letter-spacing: 0; }
+  .kpi .note { font-size: 13px; color: var(--ink3); margin-top: 10px; }
+  .warn { color: var(--accent); }
+  .good { color: var(--good); }
+  .flat { color: var(--ink2); }
+  .kpi .value .arr { font-size: 0.7em; margin-right: 6px; vertical-align: 0.08em; }
+  .verdict { display: inline-block; margin-left: 12px; padding: 2px 10px; border-radius: 999px; font-size: 13px; font-weight: 600; letter-spacing: 0; vertical-align: 0.4em; }
+  .verdict.warn { background: var(--accent-soft); }
+  .verdict.good { background: var(--good-soft); }
+  .verdict.flat { background: var(--grid); }
+
+  section { margin-bottom: 56px; }
+  h2 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }
+  .hint { font-size: 13px; color: var(--ink3); margin: 0 0 20px; max-width: 70ch; }
+  .card { background: var(--surface); border-radius: 12px; padding: 24px; position: relative; }
+
+  /* Trend */
+  #trend { width: 100%; }
+  #trend svg { display: block; overflow: visible; }
+  .ax { font-size: 12px; fill: var(--ink3); }
+  .endlbl { font-size: 12px; fill: var(--ink2); }
+  .endval { font-size: 13px; font-weight: 600; }
+  .tip {
+    position: absolute; pointer-events: none; display: none; min-width: 170px;
+    background: var(--ink); color: #fff; border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.6;
+  }
+  .tip .t { color: #C9CDD2; margin-bottom: 2px; }
+  .tip .r { display: flex; justify-content: space-between; gap: 16px; }
+  .tip .r:not(.a) span:first-child::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #9AA1A8; margin-right: 6px; }
+  .tip .r.a span:first-child::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #E08A63; margin-right: 6px; }
+
+  /* Kategóriák */
+  .brow { display: grid; grid-template-columns: 180px minmax(0, 1fr) 210px; align-items: center; gap: 16px; padding: 9px 0; }
+  .bname { font-size: 14px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .btrack { height: 14px; }
+  .bfill { height: 100%; background: var(--bar); border-radius: 0 3px 3px 0; min-width: 2px; }
+  .brow.rising .bfill { background: var(--accent); }
+  .brow.rising .bname { font-weight: 600; }
+  .bval { font-size: 14px; font-weight: 600; white-space: nowrap; }
+  .bval .share { font-weight: 400; color: var(--ink3); margin-left: 6px; }
+  .tag { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; }
+
+  /* Táblázat */
+  .filters { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  .filters label { font-size: 13px; color: var(--ink2); display: flex; align-items: center; gap: 8px; }
+  select {
+    font: inherit; font-size: 14px; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px;
+  }
+  .tscroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; font-weight: 500; font-size: 13px; color: var(--ink2); padding: 0 12px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 10px 12px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  th:first-child, td:first-child { padding-left: 0; }
+  th:last-child, td:last-child { padding-right: 0; }
+  .num { text-align: right; white-space: nowrap; }
+  th.sortable { cursor: pointer; user-select: none; }
+  th.sortable:hover { color: var(--ink); }
+  th .arrow { display: inline-block; width: 1em; color: var(--ink3); }
+  td.date { white-space: nowrap; color: var(--ink2); }
+  td.notes { color: var(--ink2); }
+  .badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--grid); color: var(--ink2); font-size: 12px; white-space: nowrap; }
+  .dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 8px; vertical-align: middle; }
+  tfoot td { border-bottom: 0; padding-top: 14px; font-weight: 600; }
+  .muted { color: var(--ink3); font-weight: 400; }
+
+  .drop {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(247, 246, 243, 0.92); font-size: 18px; color: var(--ink2); z-index: 10;
+    border: 2px dashed var(--ink3);
+  }
+  footer { font-size: 13px; color: var(--ink3); }
+
+  @media (max-width: 760px) {
+    .wrap { padding: 28px 16px 56px; }
+    .kpis { grid-template-columns: 1fr; gap: 12px; margin-bottom: 40px; }
+    section { margin-bottom: 40px; }
+    .card { padding: 18px 16px; }
+    .brow { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; }
+    .brow .btrack { grid-column: 1 / -1; grid-row: 2; }
+    .brow .bval { grid-row: 1; grid-column: 2; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Kiadások</h1>
+      <p class="sub">Hova megy a pénzünk, és van-e valami, ami rossz irányba halad?</p>
+      <p class="asof" id="asof"></p>
+    </div>
+    <div class="src">
+      <span id="srcLabel"></span>
+      <button class="link" id="resetBtn" hidden>Beépített adat visszaállítása</button>
+      <button class="btn" id="loadBtn">CSV betöltése…</button>
+      <input type="file" id="fileInput" accept=".csv,text/csv" hidden>
+    </div>
+  </header>
+  <div class="error" id="error"></div>
+
+  <!-- 1. Összegzés -->
+  <div class="kpis" id="kpis"></div>
+
+  <!-- Adatminőség: amit a számok mögött tudni kell -->
+  <section class="dq" id="dq"></section>
+
+  <!-- 2. Havi trend -->
+  <section>
+    <h2>Havi trend</h2>
+    <p class="hint" id="trendHint"></p>
+    <div class="card"><div id="trend"></div><div class="tip" id="tip"></div></div>
+  </section>
+
+  <!-- 3. Kategóriák -->
+  <section>
+    <h2>Kategóriák</h2>
+    <p class="hint" id="catHint"></p>
+    <div class="card" id="bars"></div>
+  </section>
+
+  <!-- 4. Tételek -->
+  <section>
+    <h2>Összes tétel</h2>
+    <p class="hint" id="tableHint"></p>
+    <div class="card">
+      <div class="filters">
+        <label>Kategória <select id="fCat"></select></label>
+        <label>Hónap <select id="fMonth"></select></label>
+        <label class="chk"><input type="checkbox" id="fFlag"> Csak a megjelölt tételek</label>
+      </div>
+      <div class="tscroll">
+        <table>
+          <thead>
+            <tr>
+              <th>Dátum</th><th>Szállító</th><th>Kategória</th>
+              <th class="num sortable" id="sortAmt" title="Rendezés összeg szerint">Összeg <span class="arrow" id="sortArrow"></span></th>
+              <th>Megjegyzés</th>
+            </tr>
+          </thead>
+          <tbody id="tbody"></tbody>
+          <tfoot><tr><td colspan="3" id="footCount"></td><td class="num" id="footSum"></td><td></td></tr></tfoot>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <footer>Frissítés: húzd rá az új CSV-fájlt az oldalra, vagy használd a „CSV betöltése…” gombot. A fájlnak a teljes időszakot kell tartalmaznia (oszlopok: Date, Vendor, Category, Amount, Notes).</footer>
+</div>
+<div class="drop" id="drop">Engedd el a CSV-fájlt a betöltéshez</div>
+
+<!-- Beépített adat: kitalált mintaadat (nem valódi vállalati kiadások) -->
+<script type="text/csv" id="beepitett-adat">
+Date,Vendor,Category,Amount,Notes
+2026-06-03,Felhőpult Szoftver,Szoftver,129.00,havi előfizetés
+2026-06-05,Városi Irodaház,Irodabérlés,2200.00,havi bérleti díj
+2026-06-11,Gyors Taxi,Utazás,50.18,reptéri transzfer
+2026-06-12,Jegyzetfa,Szoftver,84.00,
+2026-06-18,Levélgalamb Hírlevél,Szoftver,49.00,havi előfizetés
+2026-06-20,Hotel Panoráma,Utazás,491.30,ügyféllátogatás
+2026-06-21,Gyors Taxi,Utazás,75.20,
+2026-06-25,Hirdetéspont,Marketing,650.77,online kampány
+2026-06-26,Papír és Toll,Irodai kellékek,104.43,
+2026-06-27,Sarki Bisztró,Étkezés és szórakozás,107.10,ügyfélvacsora
+2026-07-03,Felhőpult Szoftver,Szoftver,129.00,havi előfizetés
+2026-07-03,Sarki Bisztró,Étkezés és szórakozás,106.46,csapatebéd
+2026-07-04,Gyors Taxi,Utazás,35.11,
+2026-07-05,Városi Irodaház,Irodabérlés,2200.00,havi bérleti díj
+2026-07-08,Gyors Taxi,Utazás,15.18,
+2026-07-09,Gyors Taxi,Utazás,,nyugta hiányzik – tisztázandó
+2026-07-09,Hotel Panoráma,Utazás,398.20,ügyféllátogatás
+2026-07-12,Jegyzetfa,Szoftver,84.00,
+2026-07-15,Gyors Taxi,Utazás,15.80,reptéri transzfer
+2026-07-18,Hirdetéspont,Marketing,720.53,online kampány
+2026-07-18,Levélgalamb Hírlevél,Szoftver,49.00,havi előfizetés
+2026-07-22,Hotel Panoráma,Utazás,386.84,ügyféllátogatás
+2026-07-24,Papír és Toll,Irodai kellékek,96.77,
+2026-07-26,Kék Ég Légitársaság,Utazás,419.36,konferencia
+2026-08-01,Gyors Taxi,Utazás,74.35,ügyféltalálkozó
+2026-08-03,Felhőpult Szoftver,Szoftver,129.00,havi előfizetés
+2026-08-05,Városi Irodaház,Irodabérlés,2200.00,havi bérleti díj
+2026-08-12,Jegyzetfa,Szoftver,84.00,
+2026-08-14,Papír és Toll,Irodai kellékek,95.83,
+2026-08-15,Gyors Taxi,Utazás,24.86,reptéri transzfer
+2026-08-15,Hotel Panoráma,Utazás,423.55,ügyféllátogatás
+2026-08-18,Levélgalamb Hírlevél,Szoftver,49.00,havi előfizetés
+2026-08-19,Hotel Panoráma,Utazás,468.51,konferencia
+2026-08-23,Gyors Taxi,Utazás,65.15,ügyféltalálkozó
+2026-08-25,Hirdetéspont,Marketing,580.86,online kampány
+2026-09-03,Felhőpult Szoftver,Szoftver,129.00,havi előfizetés
+2026-09-05,Városi Irodaház,Irodabérlés,2200.00,havi bérleti díj
+2026-09-12,Jegyzetfa,Szoftver,84.00,
+2026-09-12,Jegyzetfa,Szoftver,84.00,dupla terhelés?
+2026-09-13,Gyors Taxi,Utazás,79.17,ügyféltalálkozó
+2026-09-16,Hirdetéspont,Marketing,810.88,online kampány
+2026-09-17,Gyors Taxi,Utazás,51.26,
+2026-09-18,Levélgalamb Hírlevél,Szoftver,49.00,havi előfizetés
+2026-09-20,Sarki Bisztró,Étkezés és szórakozás,81.50,csapatebéd
+2026-09-22,Papír és Toll,Irodai kellékek,43.33,
+2026-09-23,Kék Ég Légitársaság,Utazás,485.45,konferencia
+2026-09-25,Hotel Panoráma,Utazás,323.86,konferencia
+2026-09-28,Gyors Taxi,Utazás,44.40,ügyféltalálkozó
+2026-10-03,Felhőpult Szoftver,Szoftver,129.00,havi előfizetés
+2026-10-05,Városi Irodaház,Irodabérlés,2200.00,havi bérleti díj
+2026-10-12,Jegyzetfa,Szoftver,84.00,
+2026-10-13,Sarki Bisztró,Étkezés és szórakozás,81.81,ügyfélvacsora
+2026-10-16,Gyors Taxi,Utazás,65.02,reptéri transzfer
+2026-10-18,Hotel Panoráma,Utazás,416.71,ügyféllátogatás
+2026-10-18,Hotel Panoráma,Utazás,551.93,
+2026-10-18,Levélgalamb Hírlevél,Szoftver,49.00,havi előfizetés
+2026-10-21,Gyors Taxi,Utazás,64.05,reptéri transzfer
+2026-10-21,Papír és Toll,Irodai kellékek,62.40,visszatérítve?
+2026-10-23,Papír és Toll,Irodai kellékek,92.26,
+2026-10-27,Hirdetéspont,Marketing,760.27,online kampány
+2026-11-03,Felhőpult Szoftver,Szoftver,129.00,havi előfizetés
+2026-11-05,Gyors Taxi,Utazás,60.89,reptéri transzfer
+2026-11-05,Városi Irodaház,Irodabérlés,2200.00,havi bérleti díj
+2026-11-07,Hotel Panoráma,Utazás,368.44,ügyféllátogatás
+2026-11-12,Jegyzetfa,Szoftver,84.00,
+2026-11-15,Gyors Taxi,Utazás,71.25,ügyféltalálkozó
+2026-11-15,Hotel Panoráma,Utazás,453.83,ügyféllátogatás
+2026-11-18,Levélgalamb Hírlevél,Szoftver,49.00,havi előfizetés
+2026-11-22,Papír és Toll,Irodai kellékek,147.94,
+2026-11-26,Hirdetéspont,Marketing,1490.10,őszi kampány – ellenőrizni a kerettel
+2026-11-26,Kék Ég Légitársaság,Utazás,445.40,konferencia
+2026-11-27,Sarki Bisztró,Étkezés és szórakozás,69.66,ügyfélvacsora
+</script>
+
+<script>
+(() => {
+  /* ---------- Beállítások ---------- */
+  const EMBEDDED_NAME = 'mintaadat (kitalált)';
+  const STORE_KEY = 'kiadasi-dashboard-csv-v1';
+  const RISING_THRESHOLD = 0.5;  // +50% felett számít „szokatlanul gyors” növekedésnek
+  const MOM_WARN = 0.10;         // +10% feletti havi növekedés kap kiemelést
+  const MIN_SHARE = 0.05;        // ennél kisebb súlyú kategória nem lehet „leggyorsabban növekvő”
+  const BASE_MONTHS = 3;         // az utolsó hónapot ennyi előző hónap átlagához mérjük
+  const OPEN_RE = /\?|check w\/|needs receipt|tisztáz|ellenőriz/i; // nyitott kérdést jelző megjegyzések
+
+  /* ---------- Formázás ---------- */
+  const nf0 = new Intl.NumberFormat('hu-HU', { maximumFractionDigits: 0, useGrouping: 'always' });
+  const nf2 = new Intl.NumberFormat('hu-HU', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: 'always' });
+  const money = (v, d = 0) => (v < 0 ? '−' : '') + '$' + (d ? nf2 : nf0).format(Math.abs(v));
+  const signedMoney = v => (v > 0 ? '+' : '') + money(v);
+  const pct = v => (v > 0 ? '+' : v < 0 ? '−' : '') + nf0.format(Math.abs(v * 100)) + '%';
+  const MON = ['jan.', 'febr.', 'márc.', 'ápr.', 'máj.', 'jún.', 'júl.', 'aug.', 'szept.', 'okt.', 'nov.', 'dec.'];
+  const MON_IG = ['januárig', 'februárig', 'márciusig', 'áprilisig', 'májusig', 'júniusig', 'júliusig', 'augusztusig', 'szeptemberig', 'októberig', 'novemberig', 'decemberig'];
+  const monShort = k => MON[+k.slice(5, 7) - 1];
+  const monLong = k => k.slice(0, 4) + '. ' + monShort(k);
+  const dateFmt = d => d.replace(/^(\d{4})-(\d{2})-(\d{2}).*/, '$1. $2. $3.');
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const $ = id => document.getElementById(id);
+
+  /* ---------- CSV beolvasás ---------- */
+  function parseCSV(text) {
+    const rows = []; let row = [], f = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) {
+        if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; }
+        else f += c;
+      } else if (c === '"') q = true;
+      else if (c === ',') { row.push(f); f = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && text[i + 1] === '\n') i++;
+        row.push(f); rows.push(row); row = []; f = '';
+      } else f += c;
+    }
+    if (f !== '' || row.length) { row.push(f); rows.push(row); }
+    return rows.filter(r => r.some(c => c.trim() !== ''));
+  }
+
+  function toRecords(text) {
+    const rows = parseCSV(text.replace(/^﻿/, '').trim());
+    if (rows.length < 2) throw new Error('A fájl üres, vagy nincs benne adatsor.');
+    const head = rows[0].map(h => h.trim().toLowerCase());
+    const col = n => head.indexOf(n);
+    const missing = ['date', 'vendor', 'category', 'amount'].filter(n => col(n) < 0);
+    if (missing.length) throw new Error('Hiányzó oszlop(ok) a fájlban: ' + missing.join(', ') + '. Szükséges: Date, Vendor, Category, Amount, Notes.');
+    const get = (r, n) => col(n) >= 0 ? (r[col(n)] || '').trim() : '';
+    const recs = rows.slice(1).map((r, i) => {
+      const raw = get(r, 'amount');
+      const a = raw === '' ? NaN : parseFloat(raw.replace(/[^0-9.\-]/g, ''));
+      const date = get(r, 'date');
+      return {
+        i, date, month: date.slice(0, 7),
+        vendor: get(r, 'vendor'), category: get(r, 'category') || '(nincs kategória)',
+        amount: Number.isFinite(a) ? a : null, notes: get(r, 'notes')
+      };
+    }).filter(r => /^\d{4}-\d{2}/.test(r.date));
+    if (!recs.length) throw new Error('Nem találtam érvényes dátumú sort (formátum: ÉÉÉÉ-HH-NN).');
+    return recs;
+  }
+
+  /* ---------- Számítások ---------- */
+  function monthRange(a, b) {
+    const out = []; let [y, m] = a.split('-').map(Number); const [by, bm] = b.split('-').map(Number);
+    while (y < by || (y === by && m <= bm)) { out.push(y + '-' + String(m).padStart(2, '0')); if (++m > 12) { m = 1; y++; } }
+    return out;
+  }
+
+  function analyze(recs) {
+    const valid = recs.filter(r => r.amount !== null);
+    const seen = [...new Set(recs.map(r => r.month))].sort();
+    const months = monthRange(seen[0], seen[seen.length - 1]);
+    const total = Object.fromEntries(months.map(m => [m, 0]));
+    const byCat = {};
+    valid.forEach(r => {
+      total[r.month] += r.amount;
+      (byCat[r.category] = byCat[r.category] || {})[r.month] = (byCat[r.category][r.month] || 0) + r.amount;
+    });
+    const grand = valid.reduce((s, r) => s + r.amount, 0);
+    const last = months[months.length - 1], prev = months.length > 1 ? months[months.length - 2] : null;
+
+    const cats = Object.keys(byCat).map(name => {
+      const series = months.map(m => byCat[name][m] || 0);
+      const sum = series.reduce((a, b) => a + b, 0);
+      const lastV = series[series.length - 1];
+      const base = series.slice(-1 - BASE_MONTHS, -1);
+      const avg = base.length ? base.reduce((a, b) => a + b, 0) / base.length : 0;
+      const growth = avg > 0 ? lastV / avg - 1 : null;
+      const eligible = grand > 0 && (sum / grand >= MIN_SHARE || (total[last] > 0 && lastV / total[last] >= MIN_SHARE));
+      return { name, series, sum, lastV, avg, growth, eligible, baseN: base.length };
+    }).sort((a, b) => b.sum - a.sum);
+    cats.forEach(c => { c.rising = c.eligible && c.growth !== null && c.growth >= RISING_THRESHOLD; });
+    const ranked = cats.filter(c => c.eligible && c.growth !== null).sort((a, b) => b.growth - a.growth);
+    const top = ranked.length && ranked[0].growth > 0 ? ranked[0] : null;
+
+    /* --- Adatminőség: amit a néző nem láthat a puszta számokból --- */
+    const Q = { dupExcess: {}, dupCat: {}, missing: {}, near: {}, count: {}, recurringGaps: [] };
+    months.forEach(m => { Q.dupExcess[m] = 0; Q.missing[m] = 0; Q.near[m] = 0; Q.count[m] = 0; });
+    recs.forEach(r => { Q.count[r.month]++; r.missing = r.amount === null; r.dupe = r.near = false; r.open = OPEN_RE.test(r.notes); });
+    // Pontos duplikátum: azonos dátum + szállító + összeg
+    const groups = {};
+    valid.forEach(r => { const k = [r.date, r.vendor.toLowerCase(), r.amount].join('|'); (groups[k] = groups[k] || []).push(r); });
+    Q.dupGroups = Object.values(groups).filter(g => g.length > 1);
+    Q.dupGroups.forEach(g => {
+      const extra = (g.length - 1) * g[0].amount;
+      g.forEach(r => { r.dupe = true; });
+      Q.dupExcess[g[0].month] += extra;
+      Q.dupCat[g[0].category] = (Q.dupCat[g[0].category] || 0) + extra;
+    });
+    // Hasonló tétel: azonos dátum + szállító, legfeljebb 1% eltérésű összeg
+    const dv = {};
+    valid.forEach(r => { const k = r.date + '|' + r.vendor.toLowerCase(); (dv[k] = dv[k] || []).push(r); });
+    Object.values(dv).forEach(g => g.forEach(a => g.forEach(b => {
+      if (a !== b && a.amount !== b.amount && Math.abs(a.amount - b.amount) <= 0.01 * Math.max(a.amount, b.amount)) a.near = true;
+    })));
+    recs.forEach(r => {
+      if (r.missing) Q.missing[r.month]++;
+      if (r.near) Q.near[r.month]++;
+      r.flagged = r.missing || r.dupe || r.near || r.open;
+    });
+    const openRecs = recs.filter(r => r.open);
+    Q.openN = openRecs.length;
+    Q.openSum = openRecs.reduce((s, r) => s + (r.amount || 0), 0);
+    Q.openNotes = [...new Set(openRecs.map(r => r.notes))];
+    Q.dupTotal = months.reduce((s, m) => s + Q.dupExcess[m], 0);
+    Q.missingN = recs.filter(r => r.missing).length;
+    // Üres hónap, illetve szokatlanul kevés tétel (a medián fele alatt)
+    Q.noData = months.filter(m => Q.count[m] === 0);
+    const counts = months.map(m => Q.count[m]).filter(c => c > 0).sort((a, b) => a - b);
+    const median = counts.length ? counts[Math.floor(counts.length / 2)] : 0;
+    Q.lowCount = months.filter(m => Q.count[m] > 0 && Q.count[m] < median * 0.5);
+    // Rendszeres kategória (a hónapok ≥80%-ában szerepel) kimarad egy hónapból
+    cats.forEach(c => {
+      const present = c.series.filter(v => v > 0).length;
+      if (months.length >= 4 && present / months.length >= 0.8 && present < months.length)
+        Q.recurringGaps.push({ cat: c.name, months: months.filter((m, i) => !c.series[i] && !Q.noData.includes(m)) });
+    });
+    // Utolsó hónap hiányos lehet (az utolsó tétel a hónap 20. napja előtt van)
+    Q.lastDate = recs.map(r => r.date).sort().pop();
+    Q.lastPartial = +Q.lastDate.slice(8, 10) < 20;
+    // Elavulás: a mai napig lezárt, de hiányzó hónapok
+    const now = new Date();
+    const cur = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+    Q.staleMonths = cur > last ? monthRange(last, cur).slice(1, -1) : [];
+    Q.monthIssues = m => {
+      const out = [];
+      if (Q.noData.includes(m)) out.push('nincs adat');
+      if (Q.dupExcess[m]) out.push(`${money(Q.dupExcess[m])} lehetséges duplikátum`);
+      if (Q.missing[m]) out.push(`${Q.missing[m]} tétel összeg nélkül`);
+      if (Q.near[m]) out.push(`${Q.near[m]} hasonló tétel`);
+      if (Q.lowCount.includes(m)) out.push(`szokatlanul kevés tétel (${Q.count[m]})`);
+      if (m === last && Q.lastPartial) out.push('a hónap hiányos lehet');
+      Q.recurringGaps.forEach(g => { if (g.months.includes(m)) out.push(`hiányzik: ${g.cat}`); });
+      return out;
+    };
+
+    return { recs, valid, months, total, cats, grand, last, prev, top, Q };
+  }
+
+  /* ---------- 1. Összegzés ---------- */
+  function renderKpis(A) {
+    const Q = A.Q;
+    const cav = list => list.length ? `<div class="caveat">${list.join(' · ')}</div>` : '';
+    const c1 = [];
+    if (Q.dupTotal) c1.push(`ebből ${money(Q.dupTotal)} lehetséges duplikátum`);
+    if (Q.missingN) c1.push(`${Q.missingN} tétel összege hiányzik`);
+    const k1 = `<div class="kpi">
+        <div class="label">Teljes kiadás</div>
+        <div class="value">${money(A.grand)}</div>
+        <div class="note">${monLong(A.months[0])} – ${monLong(A.last)} · ${A.valid.length} tétel</div>
+        ${cav(c1)}
+      </div>`;
+
+    let k2;
+    if (A.prev && A.total[A.prev] > 0) {
+      const diff = A.total[A.last] - A.total[A.prev], ch = diff / A.total[A.prev];
+      // Több költés = rossz irány; kevesebb = jó irány; kis növekedés = stabil
+      const st = ch > MOM_WARN ? { cls: 'warn', word: 'Rossz irány' }
+               : ch < 0        ? { cls: 'good', word: 'Jó irány' }
+               :                 { cls: 'flat', word: 'Stabil' };
+      const arrow = ch > 0 ? '▲' : ch < 0 ? '▼' : '■';
+      k2 = `<div class="kpi">
+        <div class="label">Változás az előző hónaphoz képest</div>
+        <div class="value ${st.cls}"><span class="arr" aria-hidden="true">${arrow}</span>${nf0.format(Math.abs(ch * 100))}%<span class="verdict ${st.cls}">${st.word}</span></div>
+        <div class="note">${monShort(A.last)} ${money(A.total[A.last])} vs. ${monShort(A.prev)} ${money(A.total[A.prev])} (${signedMoney(diff)})</div>
+        ${cav([A.prev, A.last].filter(m => Q.monthIssues(m).length).map(m => `${monShort(m)}: ${Q.monthIssues(m).join(', ')}`))}
+      </div>`;
+    } else {
+      k2 = `<div class="kpi"><div class="label">Előző hónaphoz képest</div><div class="value">–</div><div class="note">Nincs összehasonlítható előző hónap.</div></div>`;
+    }
+
+    let k3;
+    if (A.top) {
+      const t = A.top;
+      k3 = `<div class="kpi">
+        <div class="label">Leggyorsabban növekvő kategória</div>
+        <div class="value name">${esc(t.name)}<span class="delta${t.rising ? ' warn' : ''}">${pct(t.growth)}</span></div>
+        <div class="note">${monShort(A.last)} ${money(t.lastV)} vs. előző ${t.baseN} hónap átlaga ${money(t.avg)}</div>
+        ${(() => {
+          const win = A.months.slice(-1 - t.baseN), inWin = r => r.category === t.name && win.includes(r.month);
+          const list = [];
+          const miss = A.recs.filter(r => inWin(r) && r.missing).length;
+          const dup = Q.dupGroups.filter(g => inWin(g[0])).reduce((s, g) => s + (g.length - 1) * g[0].amount, 0);
+          if (miss) list.push(`${miss} tétel összege hiányzik az összevetett hónapokból`);
+          if (dup) list.push(`${money(dup)} lehetséges duplikátum az összevetett hónapokban`);
+          if (t.baseN < BASE_MONTHS) list.push(`csak ${t.baseN} hónapos összehasonlítási alap`);
+          if (A.months.length < 12) list.push(`mindössze ${A.months.length} hónap adat alapján`);
+          return cav(list);
+        })()}
+      </div>`;
+    } else {
+      k3 = `<div class="kpi"><div class="label">Leggyorsabban növekvő kategória</div><div class="value name">Nincs</div><div class="note">Egyik jelentős kategória sem nőtt az utolsó hónapban.</div></div>`;
+    }
+    $('kpis').innerHTML = k1 + k2 + k3;
+  }
+
+  /* ---------- Adatminőség panel ---------- */
+  function renderQuality(A) {
+    const Q = A.Q, items = [];
+    const span = ms => ms.length > 1 ? `${monLong(ms[0])} – ${monLong(ms[ms.length - 1])}` : monLong(ms[0]);
+    const list = ms => ms.map(monShort).join(', ');
+    if (Q.staleMonths.length)
+      items.push(`<b>Nem friss adat.</b> Az utolsó tétel dátuma ${dateFmt(Q.lastDate)}; az azóta lezárt ${Q.staleMonths.length} hónap (${span(Q.staleMonths)}) még nincs benne.`);
+    if (Q.lastPartial)
+      items.push(`<b>Részleges hónap.</b> Az utolsó tétel ${dateFmt(Q.lastDate)}, így ${monLong(A.last)} valószínűleg még nem teljes; a havi változás ezért alulbecsülheti a kiadást.`);
+    const peak = A.months.reduce((a, b) => A.total[b] > A.total[a] ? b : a);
+    Q.dupGroups.forEach(g => {
+      const r = g[0], ex = (g.length - 1) * r.amount;
+      items.push(`<b>Lehetséges duplikátum.</b> ${esc(r.vendor)} ${money(r.amount, 2)} ${g.length}× szerepel ugyanazon a napon (${dateFmt(r.date)}). Ha duplikátum, ${monLong(r.month)} összege és a(z) ${esc(r.category)} kategória ${money(ex)} összeggel magasabb a valósnál${r.month === peak ? ', és a trend ' + monShort(r.month) + ' csúcsa részben ebből adódik' : ''}.`);
+    });
+    const miss = A.recs.filter(r => r.missing);
+    if (miss.length)
+      items.push(`<b>Hiányzó összeg.</b> ${miss.length} tételnek nincs összege (${miss.slice(0, 3).map(r => `${esc(r.vendor)}, ${dateFmt(r.date)}`).join('; ')}${miss.length > 3 ? '…' : ''}). Ezek kimaradnak minden összegből, így ${list([...new Set(miss.map(r => r.month))])} kiadása alulbecsült.`);
+    const near = A.recs.filter(r => r.near);
+    if (near.length)
+      items.push(`<b>Csaknem azonos tételek.</b> ${near.length} tétel ugyanazon a napon, ugyanattól a szállítótól, majdnem azonos összeggel szerepel (${[...new Set(near.map(r => `${esc(r.vendor)}, ${dateFmt(r.date)}`))].join('; ')}). Lehet ismételt terhelés.`);
+    if (Q.openN)
+      items.push(`<b>Nyitott kérdések.</b> ${Q.openN} tétel megjegyzése tisztázatlan (${Q.openNotes.slice(0, 3).map(n => '„' + esc(n) + '”').join(', ')}${Q.openNotes.length > 3 ? '…' : ''}), összesen ${money(Q.openSum)}. Ha ezek egy részét visszatérítik, a valós költség alacsonyabb.`);
+    if (Q.noData.length)
+      items.push(`<b>Üres hónap.</b> ${list(Q.noData)}: egyetlen tétel sincs; a diagramon a vonal itt megszakad.`);
+    if (Q.lowCount.length)
+      items.push(`<b>Kevés tétel.</b> ${list(Q.lowCount)}: a szokásosnál jóval kevesebb tétel, az adat hiányos lehet.`);
+    Q.recurringGaps.forEach(g => items.push(`<b>Kimaradt rendszeres költség.</b> A(z) ${esc(g.cat)} szinte minden hónapban szerepel, de ebből hiányzik: ${list(g.months)}.`));
+    if (A.months.length < 12)
+      items.push(`<b>Rövid idősor.</b> Csak ${A.months.length} hónap adat: a növekedési arányok kis mintán alapulnak, a szezonális hatás nem szűrhető ki.`);
+
+    const anyFlag = A.recs.some(r => r.flagged);
+    $('dq').innerHTML = `
+      <div class="dqhead"><h2>Mennyire bízhatsz a számokban</h2>${anyFlag ? '<button class="link" id="showFlagged">Megjelölt tételek a táblázatban</button>' : ''}</div>
+      <p class="hint">A fenti számok a nyers adatot mutatják, javítás nélkül.${items.length ? ' Ezeket érdemes figyelembe venni:' : ''}</p>
+      ${items.length ? `<ul>${items.map(i => `<li>${i}</li>`).join('')}</ul>` : '<p class="hint">Nem találtam adatminőségi problémát.</p>'}`;
+  }
+
+  /* ---------- 2. Havi trend ---------- */
+  function niceTicks(max, count) {
+    if (max <= 0) return [0, 1];
+    const raw = max / count, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const step = [1, 2, 2.5, 5, 10].map(s => s * mag).find(s => s >= raw);
+    const out = []; for (let v = 0; v < max + step * 0.001; v += step) out.push(v);
+    if (out[out.length - 1] < max) out.push(out[out.length - 1] + step);
+    return out;
+  }
+
+  let currentA = null;
+  function renderTrend(A) {
+    const el = $('trend'), tip = $('tip');
+    const W = Math.max(280, el.clientWidth), H = W < 500 ? 240 : 300;
+    const m = { t: 14, r: W < 500 ? 78 : 112, b: 30, l: W < 500 ? 46 : 58 };
+    const iw = W - m.l - m.r, ih = H - m.t - m.b, n = A.months.length;
+    const Q = A.Q, gap = k => Q.noData.includes(k);
+    const tot = A.months.map(k => gap(k) ? null : A.total[k]);
+    const cat = A.top ? A.top.series.map((v, i) => gap(A.months[i]) ? null : v) : null;
+    const nn = arr => arr.filter(v => v !== null);
+    const ticks = niceTicks(Math.max(...nn(tot), ...nn(cat || [0])), 4), ymax = ticks[ticks.length - 1];
+    const x = i => m.l + (n === 1 ? iw / 2 : i * iw / (n - 1));
+    const y = v => m.t + ih - (v / ymax) * ih;
+    // Üres hónapnál a vonal megszakad (nem esik le nullára)
+    const path = arr => { let d = '', pen = false; arr.forEach((v, i) => { if (v === null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ',' + y(v).toFixed(1); pen = true; }); return d; };
+    const axLbl = v => W < 500 && v >= 1000 ? '$' + nf0.format(v / 1000) + 'e' : money(v);
+
+    let s = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Havi kiadás összesen${A.top ? ' és ' + esc(A.top.name) : ''}">`;
+    ticks.forEach(t => {
+      s += `<line x1="${m.l}" x2="${m.l + iw}" y1="${y(t)}" y2="${y(t)}" stroke="${t === 0 ? 'var(--line)' : 'var(--grid)'}"/>`;
+      s += `<text class="ax" x="${m.l - 10}" y="${y(t)}" dy="0.32em" text-anchor="end">${axLbl(t)}</text>`;
+    });
+    const every = n > 12 ? Math.ceil(n / 12) : 1;
+    A.months.forEach((k, i) => {
+      if (i % every === 0 || i === n - 1) s += `<text class="ax" x="${x(i)}" y="${H - 8}" text-anchor="middle">${monShort(k)}</text>`;
+    });
+    s += `<line id="hl" x1="0" x2="0" y1="${m.t}" y2="${m.t + ih}" stroke="var(--line)" visibility="hidden"/>`;
+    // Összesen: halvány terület + vékony szürke vonal (kontextus)
+    if (!Q.noData.length) s += `<path d="${path(tot)}L${x(n - 1).toFixed(1)},${y(0)}L${x(0).toFixed(1)},${y(0)}Z" fill="var(--grid)" opacity="0.7"/>`;
+    s += `<path d="${path(tot)}" fill="none" stroke="var(--total)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+    // Kategória: vastag kiemelő vonal havi pontokkal (a történet)
+    if (cat) {
+      s += `<path d="${path(cat)}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>`;
+      cat.slice(0, -1).forEach((v, i) => { if (v === null) return; s += `<circle cx="${x(i)}" cy="${y(v)}" r="3" fill="var(--surface)" stroke="var(--accent)" stroke-width="2"/>`; });
+    }
+
+    // Adatminőség: „?” a kérdéses hónapok fölött; szaggatott szakasz a duplikátum nélküli értékig
+    A.months.forEach((k, i) => {
+      if (!Q.monthIssues(k).length) return;
+      const v = tot[i] === null ? 0 : tot[i], ex = Q.dupExcess[k] || 0;
+      if (ex) s += `<line x1="${x(i)}" x2="${x(i)}" y1="${y(v)}" y2="${y(v - ex)}" stroke="var(--ink3)" stroke-dasharray="3 3"/>` +
+                   `<circle cx="${x(i)}" cy="${y(v - ex)}" r="3" fill="var(--surface)" stroke="var(--ink3)" stroke-width="1.5"/>`;
+      s += `<text class="qmark" x="${x(i)}" y="${y(v) - 12}" text-anchor="middle">?</text>`;
+    });
+
+    // Végpontok és közvetlen címkék (jelmagyarázat helyett)
+    const lx = x(n - 1);
+    let yT = y(tot[n - 1]), yC = cat ? y(cat[n - 1]) : null;
+    s += `<circle cx="${lx}" cy="${yT}" r="3" fill="var(--total)"/>`;
+    if (cat) s += `<circle cx="${lx}" cy="${yC}" r="4.5" fill="var(--accent)"/>`;
+    let lT = yT, lC = yC;
+    if (cat && Math.abs(lT - lC) < 34) { const mid = (lT + lC) / 2, up = lT <= lC; lT = mid + (up ? -17 : 17); lC = mid + (up ? 17 : -17); }
+    const lbl = (yy, name, val, color) =>
+      `<text x="${lx + 12}" y="${yy - 3}" class="endlbl">${esc(name)}</text>` +
+      `<text x="${lx + 12}" y="${yy + 13}" class="endval" fill="${color}">${money(val)}</text>`;
+    s += lbl(lT, 'Összesen', tot[n - 1], 'var(--ink2)');
+    if (cat) s += lbl(lC, A.top.name.length > 14 ? A.top.name.slice(0, 13) + '…' : A.top.name, cat[n - 1], 'var(--accent)');
+
+    // Láthatatlan sávok a ráhúzáshoz
+    const bw = n === 1 ? iw : iw / (n - 1);
+    A.months.forEach((k, i) => {
+      s += `<rect class="hit" data-i="${i}" x="${x(i) - bw / 2}" y="${m.t}" width="${bw}" height="${ih}" fill="transparent"/>`;
+    });
+    el.innerHTML = s + '</svg>';
+
+    const hl = el.querySelector('#hl');
+    el.querySelectorAll('.hit').forEach(r => {
+      r.addEventListener('mouseenter', () => {
+        const i = +r.dataset.i, k = A.months[i];
+        hl.setAttribute('x1', x(i)); hl.setAttribute('x2', x(i)); hl.setAttribute('visibility', 'visible');
+        const iss = Q.monthIssues(k);
+        tip.innerHTML = `<div class="t">${monLong(k)}</div>` + (tot[i] === null ? '<div>Nincs adat erre a hónapra</div>' :
+          `<div class="r"><span>Összesen</span><b>${money(tot[i], 2)}</b></div>` +
+          (cat ? `<div class="r a"><span>${esc(A.top.name)}</span><b>${money(cat[i], 2)}</b></div>` : '')) +
+          (iss.length ? `<div class="c">${iss.map(esc).join('<br>')}</div>` : '');
+        tip.style.display = 'block';
+        const card = el.parentElement, cw = card.clientWidth, tw = tip.offsetWidth;
+        let left = x(i) + 24 + 16; if (left + tw > cw - 8) left = x(i) + 24 - tw - 16;
+        tip.style.left = Math.max(8, left) + 'px'; tip.style.top = '24px';
+      });
+      r.addEventListener('mouseleave', () => { tip.style.display = 'none'; hl.setAttribute('visibility', 'hidden'); });
+    });
+
+    $('trendHint').innerHTML = A.top
+      ? `A <span class="warn">${esc(A.top.name)}</span> (vastag vonal) a leggyorsabban növekvő kategória; a szürke terület a teljes havi kiadás, ugyanazon a skálán. Vidd az egeret egy hónap fölé a pontos összegekért.`
+      : 'Teljes havi kiadás. Vidd az egeret egy hónap fölé a pontos összegért.';
+    if (A.months.some(k => Q.monthIssues(k).length))
+      $('trendHint').innerHTML += ' A <b>?</b> jelű hónapok adata kérdéses' + (Q.dupTotal ? '; a szaggatott szakasz a lehetséges duplikátum nélküli értéket mutatja.' : '.');
+  }
+
+  /* ---------- 3. Kategóriák ---------- */
+  function renderBars(A) {
+    const max = Math.max(...A.cats.map(c => c.sum), 1);
+    const bnote = c => {
+      const list = [], dup = A.Q.dupCat[c.name] || 0, miss = A.recs.filter(r => r.category === c.name && r.missing).length;
+      if (dup) list.push(`ebből ${money(dup)} lehetséges duplikátum`);
+      if (miss) list.push(`+ ${miss} tétel összeg nélkül`);
+      return list.length ? `<div class="bnote">${list.join(' · ')}</div>` : '';
+    };
+    $('bars').innerHTML = A.cats.map(c => `
+      <div class="brow${c.rising ? ' rising' : ''}">
+        <div class="bname" title="${esc(c.name)}">${esc(c.name)}</div>
+        <div class="btrack"><div class="bfill" style="width:${(c.sum / max * 100).toFixed(2)}%"></div></div>
+        <div class="bval">${money(c.sum)}<span class="share">${nf0.format(A.grand ? c.sum / A.grand * 100 : 0)}%</span>${c.rising ? `<span class="tag" title="${monShort(A.last)} vs. előző ${c.baseN} hónap átlaga">↑ ${pct(c.growth)}</span>` : ''}${bnote(c)}</div>
+      </div>`).join('');
+    $('catHint').textContent = `A teljes időszak kiadása kategóriánként, a legnagyobbtól. Kiemelve, ha egy kategória az utolsó hónapban (${monLong(A.last)}) legalább ${nf0.format(RISING_THRESHOLD * 100)}%-kal többet költött, mint az előző ${BASE_MONTHS} hónap átlagában.`;
+  }
+
+  /* ---------- 4. Táblázat ---------- */
+  const T = { cat: '', month: '', sort: null, flag: false }; // sort: null (dátum) | 'desc' | 'asc'
+  function setupFilters(A) {
+    const cats = [...new Set(A.recs.map(r => r.category))].sort((a, b) => a.localeCompare(b, 'hu'));
+    $('fCat').innerHTML = '<option value="">Mind</option>' + cats.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+    $('fMonth').innerHTML = '<option value="">Mind</option>' + A.months.slice().reverse().map(m => `<option value="${m}">${monLong(m)}</option>`).join('');
+    if (!cats.includes(T.cat)) T.cat = '';
+    if (!A.months.includes(T.month)) T.month = '';
+    $('fCat').value = T.cat; $('fMonth').value = T.month;
+  }
+  function renderTable(A) {
+    const risingCats = new Set(A.cats.filter(c => c.rising).map(c => c.name));
+    let rows = A.recs.filter(r => (!T.cat || r.category === T.cat) && (!T.month || r.month === T.month) && (!T.flag || r.flagged));
+    rows = rows.slice().sort((a, b) => {
+      if (!T.sort) return a.date.localeCompare(b.date) || a.i - b.i;
+      const va = a.amount === null ? -Infinity : a.amount, vb = b.amount === null ? -Infinity : b.amount;
+      return T.sort === 'desc' ? vb - va : va - vb;
+    });
+    $('tbody').innerHTML = rows.map(r => {
+      const flag = risingCats.has(r.category) && r.month === A.last;
+      const badges = (r.missing ? '<span class="badge">nincs összeg</span>' : '') + (r.dupe ? '<span class="badge">lehetséges duplikátum</span>' : '') + (r.near ? '<span class="badge">csaknem azonos tétel</span>' : '');
+      return `<tr>
+        <td class="date">${dateFmt(r.date)}</td>
+        <td>${esc(r.vendor)}</td>
+        <td>${flag ? '<span class="dot" title="Gyorsan növekvő kategória, utolsó hónap"></span>' : ''}${esc(r.category)}</td>
+        <td class="num">${r.missing ? '<span class="muted">–</span>' : money(r.amount, 2)}</td>
+        <td class="notes">${esc(r.notes)}${badges}</td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="5" class="muted">Nincs a szűrésnek megfelelő tétel.</td></tr>';
+    const sum = rows.reduce((s, r) => s + (r.amount || 0), 0);
+    $('footCount').innerHTML = `<span class="muted">${rows.length} tétel</span>`;
+    $('footSum').textContent = money(sum, 2);
+    $('sortArrow').textContent = T.sort === 'desc' ? '↓' : T.sort === 'asc' ? '↑' : '';
+    const dupes = A.recs.filter(r => r.dupe).length, miss = A.recs.filter(r => r.missing).length;
+    const notes = [];
+    if (risingCats.size) notes.push('<span class="dot"></span>gyorsan növekvő kategória tétele az utolsó hónapban');
+    if (miss) notes.push(`${miss} tétel összeg nélkül (az összegekbe nem számít bele)`);
+    if (dupes) notes.push(`${dupes} sor lehetséges duplikátum (azonos dátum, szállító és összeg; az összegekben benne van)`);
+    const nearN = A.recs.filter(r => r.near).length;
+    if (nearN) notes.push(`${nearN} csaknem azonos tétel (ugyanaz a nap és szállító, ~azonos összeg)`);
+    if (A.Q.openN) notes.push(`${A.Q.openN} tétel megjegyzése nyitott kérdés`);
+    $('tableHint').innerHTML = 'Szűrj kategória és hónap szerint; az Összeg fejlécre kattintva rendezhetsz.' + (notes.length ? '<br>' + notes.join(' · ') : '');
+  }
+
+  /* ---------- Betöltés és frissítés ---------- */
+  function showError(msg) { const e = $('error'); e.textContent = msg || ''; e.style.display = msg ? 'block' : 'none'; }
+  function load(text, name, isEmbedded) {
+    const A = analyze(toRecords(text));
+    currentA = A;
+    renderKpis(A); renderQuality(A); renderTrend(A); renderBars(A); setupFilters(A); renderTable(A);
+    const sm = A.Q.staleMonths;
+    $('asof').innerHTML = `Adatok <b>${A.last.slice(0, 4)}. ${MON_IG[+A.last.slice(5, 7) - 1]}</b> · utolsó tétel: ${dateFmt(A.Q.lastDate)}` +
+      (sm.length ? ` · <span class="stale">az azóta lezárt ${sm.length} hónap adata még hiányzik</span>` : '');
+    $('srcLabel').innerHTML = `Forrás: <b>${esc(name)}</b>${isEmbedded ? ' (beépített)' : ''}`;
+    $('resetBtn').hidden = !!isEmbedded;
+    showError('');
+  }
+  function loadEmbedded() { load($('beepitett-adat').textContent, EMBEDDED_NAME, true); }
+  function handleFile(file) {
+    if (!file) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        load(rd.result, file.name, false);
+        try { localStorage.setItem(STORE_KEY, JSON.stringify({ name: file.name, text: rd.result })); } catch (e) {}
+      } catch (err) { showError('Nem sikerült betölteni: ' + err.message); }
+    };
+    rd.readAsText(file);
+  }
+
+  $('loadBtn').addEventListener('click', () => $('fileInput').click());
+  $('fileInput').addEventListener('change', e => { handleFile(e.target.files[0]); e.target.value = ''; });
+  $('resetBtn').addEventListener('click', () => { try { localStorage.removeItem(STORE_KEY); } catch (e) {} loadEmbedded(); });
+  $('fCat').addEventListener('change', e => { T.cat = e.target.value; renderTable(currentA); });
+  $('fMonth').addEventListener('change', e => { T.month = e.target.value; renderTable(currentA); });
+  $('fFlag').addEventListener('change', e => { T.flag = e.target.checked; renderTable(currentA); });
+  document.addEventListener('click', e => {
+    if (e.target.id !== 'showFlagged') return;
+    T.flag = true; T.cat = ''; T.month = '';
+    $('fFlag').checked = true; $('fCat').value = ''; $('fMonth').value = '';
+    renderTable(currentA);
+    $('fFlag').closest('section').scrollIntoView({ behavior: 'smooth' });
+  });
+  $('sortAmt').addEventListener('click', () => { T.sort = T.sort === null ? 'desc' : T.sort === 'desc' ? 'asc' : null; renderTable(currentA); });
+
+  let dragDepth = 0;
+  window.addEventListener('dragenter', e => { e.preventDefault(); dragDepth++; $('drop').style.display = 'flex'; });
+  window.addEventListener('dragleave', e => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; $('drop').style.display = 'none'; } });
+  window.addEventListener('dragover', e => e.preventDefault());
+  window.addEventListener('drop', e => { e.preventDefault(); dragDepth = 0; $('drop').style.display = 'none'; handleFile(e.dataTransfer.files[0]); });
+
+  let rt;
+  window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => currentA && renderTrend(currentA), 120); });
+
+  // Indulás: az utoljára betöltött fájl, ha van; különben a beépített adat
+  let stored = null;
+  try { stored = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) {}
+  try {
+    if (stored && stored.text) load(stored.text, stored.name, false); else loadEmbedded();
+  } catch (err) {
+    try { localStorage.removeItem(STORE_KEY); } catch (e) {}
+    loadEmbedded();
+  }
+})();
+</script>
+</body>
+</html>
